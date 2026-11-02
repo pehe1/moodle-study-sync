@@ -45,9 +45,14 @@ def main():
     connection = sqlite3.connect(databases[0].as_uri() + "?mode=ro", uri=True)
     connection.row_factory = sqlite3.Row
     try:
+        columns = {row["name"] for row in connection.execute("PRAGMA table_info(files)")}
+        # O Moodle-DL conserva a versão anterior com deleted=0, mas marca
+        # modified=1 (ou moved=1). Esses registros são histórico, não arquivos
+        # atuais. É o mesmo filtro usado por StateRecorder.get_stored_files().
+        active_filter = "".join(" AND " + name + "=0" for name in ("modified", "moved") if name in columns)
         rows = connection.execute(
             "SELECT * FROM files "
-            "WHERE course_id=? AND module_modname='resource' AND deleted=0 ORDER BY time_stamp DESC",
+            "WHERE course_id=? AND module_modname='resource' AND deleted=0" + active_filter + " ORDER BY time_stamp DESC",
             (int(manifest["course_id"]),),
         ).fetchall()
     finally:
