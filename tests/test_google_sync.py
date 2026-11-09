@@ -92,6 +92,35 @@ class GoogleSyncTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(client.calls, 1)
         self.assertEqual(second["summary"], {"uncertain_upload_review": 1})
 
+    async def test_verified_receipt_exposes_wrong_legacy_association_across_rooms(self):
+        prior = source('practice-source', 'Aula')
+        client = FakeGoogle([prior])
+        shared = {'google_source_id': prior.id, 'uploaded_notebook_id': 'destination',
+                  'google_upload_status': 'processed', 'uploaded_sha256': hashlib.sha256(b'other material').hexdigest()}
+        item = self.inventory['resources'][0]
+        item.update(google_source_id=prior.id, google_source_title=prior.title,
+                    baseline_local_sha256=self.digest, baseline_notebook_id='destination', baseline_source_id=prior.id)
+        self.inventory['room'] = 'Teoria'
+        first = await sync_google(client, self.inventory, self.root, self.inventory_path, self.journal,
+                                  pause=0, known_resources=[shared], adopt_existing=True)
+        self.assertEqual(first['summary'], {'uploaded': 1})
+        self.assertEqual(prior.title, 'Aula')
+        self.assertEqual(client.remote[-1].title, 'Aula (Teoria)')
+        self.assertNotEqual(item['google_source_id'], prior.id)
+        second = await self.run_sync(client)
+        self.assertEqual(second['summary'], {'current': 1})
+        self.assertEqual(client.calls, 1)
+
+    async def test_title_match_cannot_adopt_source_verified_for_different_bytes(self):
+        prior = source('practice-source', 'aula.pdf')
+        client = FakeGoogle([prior])
+        shared = {'google_source_id': prior.id, 'uploaded_notebook_id': 'destination',
+                  'google_upload_status': 'processed', 'uploaded_sha256': hashlib.sha256(b'other material').hexdigest()}
+        first = await sync_google(client, self.inventory, self.root, self.inventory_path, self.journal,
+                                  pause=0, known_resources=[shared], adopt_existing=True)
+        self.assertEqual(first['summary'], {'uploaded': 1})
+        self.assertNotEqual(self.inventory['resources'][0]['google_source_id'], prior.id)
+
     async def test_processing_timeout_resumes_same_source_without_uploading_again(self):
         client = FakeGoogle(wait_error=TimeoutError("still processing"))
         first = await self.run_sync(client)

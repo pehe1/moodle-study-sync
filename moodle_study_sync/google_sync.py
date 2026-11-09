@@ -5,7 +5,7 @@ completo podem ser conciliados automaticamente; títulos iguais são indícios.
 """
 
 import asyncio
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
 import hashlib
 import os
@@ -28,12 +28,12 @@ def timestamp():
     return datetime.now(timezone.utc).isoformat()
 
 
-def source_display_title(item, *, updated=False):
+def source_display_title(item, *, updated=False, room=None):
     """Conserva o título da aula e os acentos; limpa espaços da coleta."""
     title = " ".join(unicodedata.normalize("NFC", item["title"]).split())
     if not title:
         title = "Material de estudo"
-    suffix = " (versão atualizada)" if updated else ""
+    suffix = f" ({room})" if room else " (versão atualizada)" if updated else ""
     return title[:200 - len(suffix)].rstrip() + suffix
 
 
@@ -74,6 +74,11 @@ async def sync_google(client, inventory, root, inventory_path, journal_path, *,
     results = []
     content_receipts = {}
     content_formats = {}
+    verified_source_hashes = defaultdict(set)
+
+    def different_verified_content(source_id, digest):
+        hashes = verified_source_hashes.get(source_id)
+        return bool(hashes and digest not in hashes)
 
     def result(item, action):
         counts[action] += 1
@@ -96,6 +101,7 @@ async def sync_google(client, inventory, root, inventory_path, journal_path, *,
         item["uploaded_payload_sha256"] = metadata.get("payload_sha256", digest)
         atomic_json(inventory_path, inventory)
         content_receipts[digest] = source
+        verified_source_hashes[source.id].add(digest)
         content_formats[digest] = {"representation": item["google_representation"], "payload_sha256": item["uploaded_payload_sha256"]}
 
     async def organize_title(item, attempt, source):
@@ -126,6 +132,7 @@ async def sync_google(client, inventory, root, inventory_path, journal_path, *,
                 and item.get("google_upload_status") in {"processed", "processed-and-cited"}
                 and item.get("uploaded_sha256")):
             content_receipts[item["uploaded_sha256"]] = source
+            verified_source_hashes[source.id].add(item["uploaded_sha256"])
             content_formats[item["uploaded_sha256"]] = {"representation": item.get("google_representation", "original"),
                 "payload_sha256": item.get("uploaded_payload_sha256", item["uploaded_sha256"])}
 
@@ -170,7 +177,7 @@ async def sync_google(client, inventory, root, inventory_path, journal_path, *,
                 candidates = [candidate for candidate in remote.values() if title_key(candidate.title or "") in keys]
                 if len(candidates) == 1:
                     source = candidates[0]
-            if source and source.is_ready:
+            if source and source.is_ready and not different_verified_content(source.id, digest):
                 item.update(google_source_id=source.id, google_source_title=source.title,
                             baseline_local_sha256=digest, baseline_notebook_id=notebook_id, baseline_source_id=source.id,
                             google_upload_status="existing-preserved", existing_content_hash_verified=False)
@@ -178,7 +185,10 @@ async def sync_google(client, inventory, root, inventory_path, journal_path, *,
                 atomic_json(inventory_path, inventory)
         baseline = (item.get("baseline_notebook_id") == notebook_id
                     and item.get("baseline_source_id", source_id) == source_id and item.get("baseline_local_sha256"))
-        if baseline and baseline == digest:
+        # Uma associação antiga por título não pode esconder um arquivo
+        # diferente quando o mesmo ID já tem recibo verificado de outra sala.
+        baseline_collision = baseline and different_verified_content(source_id, digest)
+        if baseline and baseline == digest and not baseline_collision:
             source = remote.get(source_id)
             result(item, "existing_preserved" if source and source.is_ready else "remote_missing_or_not_ready_review")
             continue
@@ -267,7 +277,8 @@ async def sync_google(client, inventory, root, inventory_path, journal_path, *,
                 attempt = None
         # Mesmo título sem recibo não comprova igualdade; evita duplicar legado.
         known_title = item.get("google_source_title") or path.name.split("--", 1)[-1]
-        if any(source.title == known_title and source.id != source_id for source in remote.values()):
+        if any(source.title == known_title and source.id != source_id and not different_verified_content(source.id, digest)
+               for source in remote.values()):
             result(item, "existing_title_review")
             continue
         stage_dir = root / "private" / "upload-staging"
@@ -283,10 +294,12 @@ async def sync_google(client, inventory, root, inventory_path, journal_path, *,
         shutil.copyfile(_filesystem_path(payload), staged)
         if checksum(staged) != payload_digest:
             raise ValueError("A cópia para envio mudou; coleta precisa ser repetida.")
+        room = inventory.get("room")
+        qualifier = (room if room in {"Teoria", "Prática"} else "arquivo distinto") if baseline_collision else None
         attempt = {**(attempt or {}), "status": "intent", "sha256": digest, "started_at": timestamp(),
                    "display_filename": staged.name,
                    "representation": attempt["representation"] if transformed else "original", "payload_sha256": payload_digest,
-                   "display_title": attempt["display_title"] if transformed else source_display_title(item, updated=bool(source_id))}
+                   "display_title": attempt["display_title"] if transformed else source_display_title(item, updated=bool(source_id), room=qualifier)}
         journal["attempts"][key] = attempt
         save_journal()  # Antes de qualquer mutação no Google.
         try:

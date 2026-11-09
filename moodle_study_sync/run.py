@@ -12,7 +12,7 @@ import sys
 import tomllib
 import traceback
 
-from filelock import FileLock, Timeout
+from filelock import Timeout
 
 from .google_sync import sync_google, timestamp
 from .moodle import set_allowed_courses
@@ -78,6 +78,16 @@ def import_materials(root, state, course, semester):
                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
 
 
+def course_failure(course, settings, error, stage):
+    return {"course_id": str(course["course_id"]), "notebook_id": course["notebook_id"],
+            "name": course.get("name", str(course["course_id"])), "room": course.get("room", ""),
+            "semester": course.get("semester", settings.get("semester")),
+            "status": "attention_required", "error_stage": stage, "error_type": type(error).__name__, "summary": {},
+            "error_file": Path(getattr(error, "filename", "") or "").name,
+            "error_errno": getattr(error, "errno", None),
+            "error_frames": [f"{Path(frame.filename).name}:{frame.lineno}:{frame.name}" for frame in traceback.extract_tb(error.__traceback__)]}
+
+
 def google_client():
     from notebooklm import NotebookLMClient
     from notebooklm.options import (ClientConfig, RuntimeOptions, RetryOptions, TransferOptions,
@@ -117,11 +127,7 @@ async def send_all(root, settings, courses, max_uploads):
                             message="Organizando materiais no Google", processed_resource=resource, counts=counts))
                 report["status"] = "ok" if set(report["summary"]) <= ALLOWED_RESULTS else "attention_required"
             except Exception as error:
-                report = {"course_id": str(course["course_id"]), "notebook_id": course["notebook_id"],
-                          "status": "attention_required", "error_type": type(error).__name__, "summary": {},
-                          "error_file": Path(getattr(error, "filename", "") or "").name,
-                          "error_errno": getattr(error, "errno", None),
-                          "error_frames": [f"{Path(frame.filename).name}:{frame.lineno}:{frame.name}" for frame in traceback.extract_tb(error.__traceback__)]}
+                report = course_failure(course, settings, error, "sending")
             report.update(name=name, semester=course.get("semester", settings.get("semester")), room=course.get("room", ""))
             reports.append(report)
             atomic_json(root / "private" / f"last-course-{course['course_id']}.json", report)
@@ -141,18 +147,32 @@ def execute(root, *, config=None, max_uploads=300, collect_only=False, google_on
             if not courses:
                 report.update(status="ok", summary={}, message="Nenhuma matéria ativa.")
             else:
+                ready_courses = courses
+                failed_imports = []
                 if not google_only:
                     update_progress(root, phase="collecting", message="Procurando novidades no Moodle", total_courses=len(courses))
                     state = private_home() / "moodle-dl"
                     set_allowed_courses([course["course_id"] for course in courses])
                     collect(root, state, [course["course_id"] for course in courses])
-                    for course in courses:
-                        update_progress(root, phase="organizing", course=course.get("name"), message="Organizando a biblioteca por aula")
-                        import_materials(root, state, course, course.get("semester", settings.get("semester")))
+                    ready_courses = []
+                    for index, course in enumerate(courses):
+                        course_id = str(course["course_id"])
+                        update_progress(root, phase="organizing", course=course.get("name"), course_id=course_id,
+                                        completed_courses=index, total_courses=len(courses), message="Organizando a biblioteca por aula")
+                        try:
+                            import_materials(root, state, course, course.get("semester", settings.get("semester")))
+                        except (subprocess.SubprocessError, OSError) as error:
+                            failure = course_failure(course, settings, error, "organizing")
+                            failed_imports.append(failure)
+                            atomic_json(root / "private" / f"last-course-{course_id}.json", failure)
+                        else:
+                            ready_courses.append(course)
+                report["courses"] = failed_imports
                 if collect_only:
-                    report.update(status="collection_ok", summary={})
+                    report.update(status="attention_required" if failed_imports else "collection_ok", summary={})
                 else:
-                    reports = asyncio.run(send_all(root, settings, courses, max_uploads))
+                    sent = asyncio.run(send_all(root, settings, ready_courses, max_uploads)) if ready_courses else []
+                    reports = failed_imports + sent
                     counts = Counter()
                     notebooks = {}
                     for row in reports:

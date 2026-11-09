@@ -55,9 +55,9 @@ Novas versões são enviadas como novas fontes e o histórico anterior é mantid
 
 ## Limites atuais
 
-- Apenas recursos Moodle do tipo arquivo (`resource`) entram automaticamente no notebook. Atalhos externos e anexos de atividades não fazem parte da sincronização.
+- A rotina inclui recursos de arquivo e arquivos nas pastas de aula do Moodle. Atalhos externos, páginas de vídeo e anexos de atividades não entram automaticamente no notebook.
 - A descoberta usa o catálogo atualizado do Moodle-DL da matéria permitida. Mudanças na instituição, permissão ou autenticação podem impedir a coleta.
-- Todas as salas ativas são incluídas automaticamente na lista permitida do Moodle-DL antes da coleta. Uma falha de envio em uma sala não impede conferir as demais.
+- Todas as salas ativas são incluídas automaticamente na lista permitida do Moodle-DL antes da coleta. Uma falha de importação ou envio em uma sala é indicada no relatório e não impede conferir as demais. Arquivos locais inalterados reutilizam a verificação da importação anterior; o envio continua conferindo o SHA-256 do material.
 - O login Google Web pode vencer. A rotina tenta a renovação suportada pelo cliente; se falhar, precisa de uma nova entrada interativa. Não foi criado master token nem adotado o backend Android.
 - Os testes cobrem repetição, deduplicação de conteúdo, nova versão, remoção remota, timeout no processamento e resultado de upload incerto. Não demonstram recuperação sem intervenção de toda falha possível.
 
@@ -67,7 +67,7 @@ Documentação primária do cliente: [instalação 0.8.5](https://github.com/ten
 
 Formatos de laboratório sem suporte permanecem locais, com contagem no cartão da matéria. PDFs digitalizados podem ser convertidos em texto pelo reconhecimento local do Windows. Se um PDF de uma página não tiver texto suficiente e for recusado pelo Google, a alternativa é uma imagem PNG da página completa. Essa alternativa não descarta páginas de PDFs maiores. O original é preservado. Os recibos distinguem o hash do original, o hash enviado e a representação (`ocr-text` ou `pdf-image`).
 
-Quando uma fonte anterior ao projeto é identificada por ID ou título único, o estado é `existing-preserved`: uma referência local inicial, **sem comprovar os bytes do conteúdo remoto**. Esse estado não serve de recibo para deduplicar outra sala. Fontes com erro de processamento ficam preservadas no Google; o programa não as apaga automaticamente.
+Quando uma fonte anterior ao projeto é identificada por ID ou título único, o estado é `existing-preserved`: uma referência local inicial, **sem comprovar os bytes do conteúdo remoto**. Esse estado não serve de recibo para deduplicar outra sala. Se um recibo verificado já vincula a fonte a um arquivo diferente, a rotina preserva a fonte e envia o material distinto. Fontes com erro de processamento ficam preservadas no Google; o programa não as apaga automaticamente.
 
 ## Verificação de 23/10/2026
 

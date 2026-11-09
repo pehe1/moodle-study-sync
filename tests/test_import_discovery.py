@@ -147,6 +147,21 @@ class ImportDiscoveryTest(unittest.TestCase):
             self.assertEqual(manifest['resource_count'], 1)
             self.assertTrue(next(i for i in manifest['resources'] if 'gabarito.pdf' in i['title'])['moodle_removed'])
 
+            # Pastas do professor entram; anexos de atividades continuam fora.
+            with closing(sqlite3.connect(database)) as connection, connection:
+                for identifier, kind in [(14, 'folder'), (15, 'folder'), (16, 'assign')]:
+                    path = collector / f'material-{identifier}.pdf'
+                    path.write_bytes(f'synthetic material {identifier}'.encode())
+                    connection.execute('INSERT INTO files VALUES (?,?,?,?,?,?,?,?)',
+                        (12, identifier, str(path), 1, 'Slides', 'Unidade', kind, 0))
+            check = subprocess.run(command, capture_output=True, text=True, check=True, timeout=30)
+            self.assertEqual(json.loads(check.stdout)['discovered_resources'], 2)
+            manifest = json.loads(inventory.read_text(encoding='utf-8'))
+            folders = [i for i in manifest['resources'] if '/mod/folder/' in i.get('source_url', '')]
+            self.assertEqual({i['resource_id'] for i in folders}, {'14', '15'})
+            self.assertTrue(all((root / i['local_path']).parent.name == 'Slides' for i in folders))
+            self.assertFalse(any(i['resource_id'] == '16' for i in manifest['resources']))
+
 
 if __name__ == "__main__":
     unittest.main()

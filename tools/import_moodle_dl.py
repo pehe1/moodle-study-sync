@@ -23,6 +23,11 @@ def digest(path):
         return hashlib.file_digest(source, "sha256").hexdigest()
 
 
+def file_stamp(path):
+    info = filesystem_path(path).stat()
+    return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
+
+
 def safe_name(value):
     return re.sub(r'[<>:"/\\|?*\x00-\x1f]', "-", value).strip().rstrip(". ")
 
@@ -50,9 +55,11 @@ def main():
         # modified=1 (ou moved=1). Esses registros são histórico, não arquivos
         # atuais. É o mesmo filtro usado por StateRecorder.get_stored_files().
         active_filter = "".join(" AND " + name + "=0" for name in ("modified", "moved") if name in columns)
+        folder_filter = "module_modname='folder'" + (" AND content_type='file'" if "content_type" in columns else "")
         rows = connection.execute(
             "SELECT * FROM files "
-            "WHERE course_id=? AND module_modname='resource' AND deleted=0" + active_filter + " ORDER BY time_stamp DESC",
+            "WHERE course_id=? AND (module_modname='resource' OR (" + folder_filter + ")) AND deleted=0"
+            + active_filter + " ORDER BY time_stamp DESC",
             (int(manifest["course_id"]),),
         ).fetchall()
     finally:
@@ -97,7 +104,8 @@ def main():
             if identity not in existing:
                 item = {"resource_id": identifier, "moodle_file_key": filename, "title": title,
                         "section": row["section_name"],
-                        "source_url": manifest.get("moodle_base_url", "https://moodle.example.invalid").rstrip("/") + "/mod/resource/view.php?id=" + identifier}
+                        "source_url": manifest.get("moodle_base_url", "https://moodle.example.invalid").rstrip("/")
+                                      + "/mod/" + row["module_modname"] + "/view.php?id=" + identifier}
                 manifest["resources"].append(item)
                 discovered += 1
             else:
@@ -126,27 +134,47 @@ def main():
         source = Path(str(filesystem_path(candidate).resolve()).removeprefix("\\\\?\\"))
         if not source.is_relative_to(state) or not filesystem_path(source).is_file():
             parser.error("Arquivo do catálogo fora do local esperado ou ausente: " + str(item["resource_id"]))
-        checksum = digest(source)
         folder = root / "data" / "materials" / safe_name(args.semester) / safe_name(manifest["local_name"]) / safe_name(item["section"])
         if manifest.get("room") == "Prática":
             folder = folder.parent / "Prática" / folder.name
+        if row["module_modname"] == "folder":
+            folder /= safe_name(row["module_name"])
         destination = folder / (str(item["resource_id"]) + "--" + source.name)
         if not destination.resolve().is_relative_to(root):
             parser.error("Destino fora da biblioteca do projeto.")
+        source_stamp = [source.relative_to(state).as_posix(), *file_stamp(source)]
+        # A importação anterior já verificou os dois arquivos. Não reabrir
+        # cópias grandes e inalteradas no OneDrive em todo agendamento. Antes
+        # de enviar ao Google, o sincronizador ainda confere o SHA-256 local.
+        if item.get("sha256") and source_stamp == item.get("collector_file_stamp"):
+            expected = {destination, destination.with_name(destination.stem + "--" + item["sha256"][:12] + destination.suffix)}
+            prior = root / item.get("local_path", "")
+            if (prior in expected and prior.resolve().is_relative_to(root) and filesystem_path(prior).is_file()
+                    and file_stamp(prior) == item.get("library_file_stamp")):
+                kept += 1
+                continue
+        checksum = digest(source)
         filesystem_path(folder).mkdir(parents=True, exist_ok=True)
-        if filesystem_path(destination).exists() and digest(destination) != checksum:
+        existing_checksum = digest(destination) if filesystem_path(destination).exists() else None
+        if existing_checksum is not None and existing_checksum != checksum:
             destination = destination.with_name(destination.stem + "--" + checksum[:12] + destination.suffix)
-        if filesystem_path(destination).exists():
-            if digest(destination) != checksum:
+            if not destination.resolve().is_relative_to(root):
+                parser.error("Destino fora da biblioteca do projeto.")
+            existing_checksum = digest(destination) if filesystem_path(destination).exists() else None
+        if existing_checksum is not None:
+            if existing_checksum != checksum:
                 parser.error("Conflito de versões na biblioteca.")
             kept += 1
         else:
             shutil.copy2(filesystem_path(source), filesystem_path(destination))
+            if digest(destination) != checksum:
+                parser.error("A cópia não corresponde ao download.")
             copied += 1
-        if digest(destination) != checksum:
-            parser.error("A cópia não corresponde ao download.")
+        if [source.relative_to(state).as_posix(), *file_stamp(source)] != source_stamp:
+            parser.error("O arquivo mudou durante a importação; tente novamente.")
         item.update(status="downloaded", local_path=destination.relative_to(root).as_posix(),
-                    sha256=checksum, size_bytes=filesystem_path(source).stat().st_size,
+                    sha256=checksum, size_bytes=source_stamp[3], collector_file_stamp=source_stamp,
+                    library_file_stamp=file_stamp(destination),
                     collector="moodle-dl", collector_version="2.3.13")
         # Uma cópia preparada para upload em um piloto anterior pode conter
         # uma versão antiga; a prévia deve passar a avaliar o original atual.
