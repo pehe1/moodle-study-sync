@@ -17,6 +17,7 @@ import unicodedata
 from .planner import ALLOWED_EXTENSIONS, _filesystem_path
 from .storage import atomic_json
 from .ocr import prepare_ocr, prepare_plan_image, is_scanned_pdf
+from .pdf_payload import MAX_UPLOAD_BYTES, prepare_large_pdf
 
 
 def checksum(path):
@@ -213,12 +214,16 @@ async def sync_google(client, inventory, root, inventory_path, journal_path, *,
                     result(item, "processing_failed_review")
                     continue
                 try:
-                    try:
-                        prepared = prepare_ocr(root, path, course_id, item["resource_id"], digest)
-                        representation, suffix = "ocr-text", " (texto reconhecido)"
-                    except ValueError:
-                        prepared = prepare_plan_image(root, path, course_id, item["resource_id"], digest)
-                        representation, suffix = "pdf-image", " (imagem da planta)"
+                    if _filesystem_path(path).stat().st_size > MAX_UPLOAD_BYTES:
+                        prepared = prepare_large_pdf(root, path, course_id, item["resource_id"], digest)
+                        representation, suffix = "pdf-optimized", " (PDF otimizado)"
+                    else:
+                        try:
+                            prepared = prepare_ocr(root, path, course_id, item["resource_id"], digest)
+                            representation, suffix = "ocr-text", " (texto reconhecido)"
+                        except ValueError:
+                            prepared = prepare_plan_image(root, path, course_id, item["resource_id"], digest)
+                            representation, suffix = "pdf-image", " (imagem da planta)"
                     attempt.update(status="ocr_prepared", representation=representation, payload_path=prepared.relative_to(root).as_posix(),
                                    payload_sha256=checksum(prepared), failed_pdf_source_id=attempt.get("source_id"),
                                    display_title=source_display_title(item)[:176] + suffix)
@@ -263,6 +268,17 @@ async def sync_google(client, inventory, root, inventory_path, journal_path, *,
         if len(remote) >= source_limit:
             result(item, "source_limit_reached")
             break
+        if (not attempt or attempt["status"] in {"not_sent", "rejected"}) and _filesystem_path(path).stat().st_size > MAX_UPLOAD_BYTES:
+            try:
+                prepared = prepare_large_pdf(root, path, course_id, item["resource_id"], digest)
+                attempt = {**(attempt or {}), "status": "ocr_prepared", "representation": "pdf-optimized",
+                           "payload_path": prepared.relative_to(root).as_posix(), "payload_sha256": checksum(prepared),
+                           "display_title": source_display_title(item, updated=bool(source_id))[:182] + " (PDF otimizado)"}
+                journal["attempts"][key] = attempt
+                save_journal()
+            except Exception:
+                result(item, "oversize_file_review")
+                continue
         if not attempt and is_scanned_pdf(path):
             try:
                 ocr_path = prepare_ocr(root, path, course_id, item["resource_id"], digest)
@@ -284,9 +300,12 @@ async def sync_google(client, inventory, root, inventory_path, journal_path, *,
         stage_dir = root / "private" / "upload-staging"
         stage_dir.mkdir(parents=True, exist_ok=True)
         human = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "-", path.stem.split("--", 1)[-1])[:85]
-        transformed = attempt and attempt.get("representation") in {"ocr-text", "pdf-image"}
+        transformed = attempt and attempt.get("representation") in {"ocr-text", "pdf-image", "pdf-optimized"}
         payload = (root / attempt["payload_path"]).resolve() if transformed else path
         if not payload.is_relative_to(root): raise ValueError("Cópia para envio fora da biblioteca.")
+        if _filesystem_path(payload).stat().st_size > MAX_UPLOAD_BYTES:
+            result(item, "oversize_file_review")
+            continue
         payload_digest = checksum(payload)
         if transformed and payload_digest != attempt["payload_sha256"]:
             raise ValueError("A cópia preparada mudou; revisar antes de enviar.")

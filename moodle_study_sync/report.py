@@ -10,7 +10,8 @@ def write_status(path, report):
               "next_batch": "Aguardando próximo lote", "removed_from_moodle_preserved": "Retirado do Moodle; cópia preservada",
               "existing_preserved": "Fonte anterior preservada; versão original não conferida",
               "local_only": "Guardado na pasta local; formato de laboratório",
-              "uploaded_ocr": "Texto reconhecido enviado; PDF original preservado"}
+              "uploaded_ocr": "Texto reconhecido enviado; PDF original preservado",
+              "oversize_file_review": "Arquivo acima do limite de envio; conferir a cópia local"}
     status = report.get("status")
     heading = "Tudo atualizado" if status == "ok" else "Coleta concluída" if status == "collection_ok" else "Precisa de atenção"
     date = datetime.fromisoformat(report.get("finished_at_utc", report["started_at_utc"])).astimezone().strftime("%d/%m/%Y às %H:%M")

@@ -272,6 +272,62 @@ class GoogleSyncTest(unittest.IsolatedAsyncioTestCase):
         await self.run_sync(client)
         self.assertEqual(client.calls,2)
 
+    async def test_large_pdf_uses_smaller_payload_with_original_receipt_and_no_repeat(self):
+        payload = self.root / 'smaller.pdf'
+        payload.write_bytes(b'PDF copy')
+        client = FakeGoogle()
+        with patch('moodle_study_sync.google_sync.MAX_UPLOAD_BYTES', 10), patch(
+                'moodle_study_sync.google_sync.prepare_large_pdf', return_value=payload) as prepare:
+            first = await self.run_sync(client)
+            second = await self.run_sync(client)
+        self.assertEqual(first['summary'], {'uploaded': 1})
+        self.assertEqual(second['summary'], {'current': 1})
+        self.assertEqual(client.calls, 1)
+        prepare.assert_called_once()
+        item = self.inventory['resources'][0]
+        self.assertEqual(item['uploaded_sha256'], self.digest)
+        self.assertEqual(item['uploaded_payload_sha256'], hashlib.sha256(payload.read_bytes()).hexdigest())
+        self.assertEqual(item['google_representation'], 'pdf-optimized')
+        self.assertIn('PDF otimizado', client.remote[-1].title)
+
+    async def test_large_pdf_that_cannot_be_reduced_does_not_block_other_files(self):
+        (self.root / 'small.txt').write_bytes(b'notes')
+        self.inventory['resources'].append({'resource_id': '21', 'title': 'Notes',
+            'local_path': 'small.txt', 'sha256': hashlib.sha256(b'notes').hexdigest()})
+        client = FakeGoogle()
+        with patch('moodle_study_sync.google_sync.MAX_UPLOAD_BYTES', 10), patch(
+                'moodle_study_sync.google_sync.prepare_large_pdf', side_effect=ValueError('too large')):
+            report = await self.run_sync(client)
+        self.assertEqual(report['summary'], {'oversize_file_review': 1, 'uploaded': 1})
+        self.assertEqual(client.calls, 1)
+
+    async def test_failed_large_original_can_use_reduced_pdf_and_keeps_failed_source(self):
+        class SourceProcessingError(Exception): pass
+        client = FakeGoogle(wait_error=SourceProcessingError('rejected large PDF'))
+        await self.run_sync(client)
+        client.wait_error = None
+        payload = self.root / 'smaller.pdf'
+        payload.write_bytes(b'PDF copy')
+        with patch('moodle_study_sync.google_sync.MAX_UPLOAD_BYTES', 10), patch(
+                'moodle_study_sync.google_sync.prepare_large_pdf', return_value=payload):
+            report = await self.run_sync(client)
+        self.assertEqual(report['summary'], {'uploaded': 1})
+        self.assertEqual(client.calls, 2)
+        self.assertEqual(len(client.remote), 2)
+        attempt = next(iter(json.loads(self.journal.read_text(encoding='utf-8'))['attempts'].values()))
+        self.assertEqual(attempt['failed_pdf_source_id'], 'new-1')
+        self.assertEqual(attempt['representation'], 'pdf-optimized')
+
+    async def test_oversize_prepared_payload_never_reaches_google(self):
+        payload = self.root / 'still-too-large.pdf'
+        payload.write_bytes(b'copy that still exceeds the limit')
+        client = FakeGoogle()
+        with patch('moodle_study_sync.google_sync.MAX_UPLOAD_BYTES', 10), patch(
+                'moodle_study_sync.google_sync.prepare_large_pdf', return_value=payload):
+            report = await self.run_sync(client)
+        self.assertEqual(report['summary'], {'oversize_file_review': 1})
+        self.assertEqual(client.calls, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -8,7 +8,7 @@ Aplicativo experimental para organizar materiais do Moodle por matéria e semest
 
 Abra **Meus Estudos** pelo atalho da área de trabalho ou por `Meus-Estudos.cmd`. A biblioteca usa tema escuro e permite adicionar matérias, escolher semestres, reunir teoria e prática no mesmo notebook, pausar a rotina e renovar os acessos. Veja [como usar o app](docs/APP.md).
 
-A configuração atual reúne seis matérias em dez salas do Moodle. Os materiais são organizados localmente; formatos de laboratório sem suporte ficam na pasta e são identificados no painel. PDFs digitalizados podem usar texto reconhecido localmente. Plantas de uma página recusadas como PDF podem ser enviadas como imagem, preservando o original e o recibo da conversão.
+A configuração atual reúne seis matérias em dez salas do Moodle. Os materiais são organizados localmente; formatos de laboratório sem suporte ficam na pasta e são identificados no painel. PDFs digitalizados podem usar texto reconhecido localmente. PDFs grandes podem usar uma cópia com imagens reduzidas, preservando o original. Plantas de uma página recusadas como PDF podem ser enviadas como imagem, preservando o original e o recibo da conversão.
 
 ## Fluxo de uso
 

@@ -36,4 +36,6 @@ O computador precisa estar ligado, com internet e com sua sessão Windows aberta
 
 Somente os tipos suportados entram no notebook. Os demais ficam locais. Uma fonte anterior ao projeto pode ser preservada sem comprovação dos bytes. O programa conserva versões e não apaga fontes. Quando um envio tem confirmação incerta, exige conferência em vez de repetir silenciosamente.
 
+O Google informa um limite de [200 MB por arquivo](https://support.google.com/gemininotebook/answer/16215270?hl=pt-BR). Para PDFs acima desse tamanho, a rotina tenta preparar uma cópia com imagens opacas reduzidas para até 2400 pixels por lado e qualidade JPEG 85. Mantém o original, as páginas, a geometria e o texto extraível; imagens com transparência e máscaras permanecem intactas. A fonte recebe o sufixo “PDF otimizado”. Há perda de resolução nas imagens reduzidas: consulte o original local para detalhes finos. PDFs com mais de 300 páginas, criptografados ou com formulários exigem conferência. Se a cópia ainda ultrapassar o limite, o arquivo fica pendente e os demais continuam.
+
 Para dúvidas sobre distribuição e atribuição, veja [créditos](../THIRD_PARTY_NOTICES.md). Não envie materiais acadêmicos, cookies ou tokens em issues e pull requests.
