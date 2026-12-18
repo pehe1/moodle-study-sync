@@ -210,20 +210,23 @@ async def sync_google(client, inventory, root, inventory_path, journal_path, *,
         # Um título coincidente ou source_id apenas de registro parcial não é.
         if attempt:
             if attempt["status"] == "processing_failed":
-                if path.suffix.lower() != ".pdf" or os.name != "nt" or attempt.get("representation", "original") != "original":
+                if path.suffix.lower() != ".pdf" or attempt.get("representation", "original") != "original":
                     result(item, "processing_failed_review")
                     continue
                 try:
                     if _filesystem_path(path).stat().st_size > MAX_UPLOAD_BYTES:
                         prepared = prepare_large_pdf(root, path, course_id, item["resource_id"], digest)
                         representation, suffix = "pdf-optimized", " (PDF otimizado)"
-                    else:
+                    elif os.name == "nt":
                         try:
                             prepared = prepare_ocr(root, path, course_id, item["resource_id"], digest)
                             representation, suffix = "ocr-text", " (texto reconhecido)"
                         except ValueError:
                             prepared = prepare_plan_image(root, path, course_id, item["resource_id"], digest)
                             representation, suffix = "pdf-image", " (imagem da planta)"
+                    else:
+                        result(item, "processing_failed_review")
+                        continue
                     attempt.update(status="ocr_prepared", representation=representation, payload_path=prepared.relative_to(root).as_posix(),
                                    payload_sha256=checksum(prepared), failed_pdf_source_id=attempt.get("source_id"),
                                    display_title=source_display_title(item)[:176] + suffix)

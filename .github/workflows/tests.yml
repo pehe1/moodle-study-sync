@@ -1,0 +1,37 @@
+name: Testes sintéticos
+
+on:
+  pull_request:
+  push:
+    branches: [main, fix/pdf-retry-ci]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: ${{ matrix.os }} / Python ${{ matrix.python-version }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            python-version: '3.14'
+          - os: ubuntu-latest
+            python-version: '3.12'
+    steps:
+      - name: Baixar código
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Preparar Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Instalar dependências declaradas
+        run: python -m pip install -r requirements-moodle-dl.txt -r requirements-google.txt
+      - name: Rodar testes sem contas reais
+        run: python -m unittest discover -s tests -v

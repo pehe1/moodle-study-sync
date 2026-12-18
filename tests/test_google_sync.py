@@ -241,7 +241,11 @@ class GoogleSyncTest(unittest.IsolatedAsyncioTestCase):
         payload = self.root / 'plan.png'
         payload.write_bytes(b'\x89PNG\r\n\x1a\n' + b'image bytes' * 40)
         client.wait_error = None
-        with patch('moodle_study_sync.google_sync.prepare_ocr', side_effect=ValueError('insufficient text')), patch('moodle_study_sync.google_sync.prepare_plan_image', return_value=payload):
+        with (
+            patch('moodle_study_sync.google_sync.os', SimpleNamespace(name='nt')),
+            patch('moodle_study_sync.google_sync.prepare_ocr', side_effect=ValueError('insufficient text')),
+            patch('moodle_study_sync.google_sync.prepare_plan_image', return_value=payload),
+        ):
             report = await self.run_sync(client)
         self.assertEqual(report['summary'], {'uploaded_image': 1})
         item = self.inventory['resources'][0]
@@ -261,7 +265,10 @@ class GoogleSyncTest(unittest.IsolatedAsyncioTestCase):
         payload=self.root/'recognized.txt'
         payload.write_text('Recognized study material. '*30,encoding='utf-8')
         client.wait_error=None
-        with patch('moodle_study_sync.google_sync.prepare_ocr',return_value=payload):
+        with (
+            patch('moodle_study_sync.google_sync.os', SimpleNamespace(name='nt')),
+            patch('moodle_study_sync.google_sync.prepare_ocr', return_value=payload),
+        ):
             report=await self.run_sync(client)
         self.assertEqual(report['summary'],{'uploaded_ocr':1})
         item=self.inventory['resources'][0]
@@ -271,6 +278,23 @@ class GoogleSyncTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn('texto reconhecido',client.remote[-1].title)
         await self.run_sync(client)
         self.assertEqual(client.calls,2)
+
+    async def test_rejected_small_pdf_does_not_attempt_windows_ocr_on_other_platforms(self):
+        class SourceProcessingError(Exception): pass
+        client = FakeGoogle(wait_error=SourceProcessingError('rejected PDF'))
+        await self.run_sync(client)
+        with (
+            patch('moodle_study_sync.google_sync.os', SimpleNamespace(name='posix')),
+            patch('moodle_study_sync.google_sync.prepare_ocr') as prepare_ocr,
+            patch('moodle_study_sync.google_sync.prepare_plan_image') as prepare_plan_image,
+            patch('moodle_study_sync.google_sync.prepare_large_pdf') as prepare_large_pdf,
+        ):
+            report = await self.run_sync(client)
+        self.assertEqual(report['summary'], {'processing_failed_review': 1})
+        prepare_ocr.assert_not_called()
+        prepare_plan_image.assert_not_called()
+        prepare_large_pdf.assert_not_called()
+        self.assertEqual(client.calls, 1)
 
     async def test_large_pdf_uses_smaller_payload_with_original_receipt_and_no_repeat(self):
         payload = self.root / 'smaller.pdf'
@@ -308,15 +332,29 @@ class GoogleSyncTest(unittest.IsolatedAsyncioTestCase):
         client.wait_error = None
         payload = self.root / 'smaller.pdf'
         payload.write_bytes(b'PDF copy')
-        with patch('moodle_study_sync.google_sync.MAX_UPLOAD_BYTES', 10), patch(
-                'moodle_study_sync.google_sync.prepare_large_pdf', return_value=payload):
+        with (
+            patch('moodle_study_sync.google_sync.os', SimpleNamespace(name='posix')),
+            patch('moodle_study_sync.google_sync.MAX_UPLOAD_BYTES', 10),
+            patch('moodle_study_sync.google_sync.prepare_large_pdf', return_value=payload) as prepare,
+            patch('moodle_study_sync.google_sync.prepare_ocr') as prepare_ocr,
+            patch('moodle_study_sync.google_sync.prepare_plan_image') as prepare_plan_image,
+        ):
             report = await self.run_sync(client)
+            repeated = await self.run_sync(client)
         self.assertEqual(report['summary'], {'uploaded': 1})
+        self.assertEqual(repeated['summary'], {'current': 1})
+        prepare.assert_called_once()
+        prepare_ocr.assert_not_called()
+        prepare_plan_image.assert_not_called()
         self.assertEqual(client.calls, 2)
         self.assertEqual(len(client.remote), 2)
         attempt = next(iter(json.loads(self.journal.read_text(encoding='utf-8'))['attempts'].values()))
         self.assertEqual(attempt['failed_pdf_source_id'], 'new-1')
         self.assertEqual(attempt['representation'], 'pdf-optimized')
+        item = self.inventory['resources'][0]
+        self.assertEqual(item['uploaded_sha256'], self.digest)
+        self.assertEqual(item['uploaded_payload_sha256'], hashlib.sha256(payload.read_bytes()).hexdigest())
+        self.assertEqual(hashlib.sha256((self.root / item['local_path']).read_bytes()).hexdigest(), self.digest)
 
     async def test_oversize_prepared_payload_never_reaches_google(self):
         payload = self.root / 'still-too-large.pdf'
