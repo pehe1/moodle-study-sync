@@ -45,4 +45,6 @@ Os nomes das cópias são adaptados às limitações do Windows, inclusive quand
 
 IDs de pastas e nomes escolhidos são registrados em `private/drive-settings.json`. Se uma pasta já vinculada for excluída ou perder acesso, a rotina pede conferência em vez de criar outra silenciosamente. Uma falha no Drive não impede o envio ao Notebook, e uma falha no Notebook não impede a atualização do Drive. O relatório do Drive fica em `private/last-drive.json`; o resultado geral só é considerado concluído quando os serviços habilitados terminam sem pendências.
 
+Bloqueios temporários de acesso a arquivos locais são repetidos automaticamente, com até quatro tentativas e espera curta. Se o bloqueio persistir, a matéria fica pendente e as demais continuam; o programa não altera permissões do Windows para contornar o problema.
+
 O computador precisa estar ligado, conectado à internet e com a sessão do Windows aberta. Espaço insuficiente no Drive ou revogação do acesso interrompem a cópia e aparecem no relatório.

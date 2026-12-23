@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import time
 import unicodedata
 from urllib.parse import urlsplit
 
@@ -254,33 +255,44 @@ def sync_drive(root, courses, *, progress=None, client=None):
                 progress(phase="drive", course=course["name"], completed_courses=index,
                          total_courses=len(grouped), message="Atualizando a pasta no Google Drive")
             try:
-                semester = settings.setdefault("semesters", {}).setdefault(course["semester"], {})
-                semester["id"] = client.ensure_folder(pretty(course["semester"]), root_id, expected_id=semester.get("id"))
-                record = settings.setdefault("groups", {}).setdefault(key, {})
-                folder_name = record.get("name", pretty(course["name"]))
-                if not record.get("id"):
-                    occupied = {r.get("name") for k, r in settings["groups"].items() if k != key and k.startswith(course["semester"] + ":")}
-                    number = 2
-                    while folder_name in occupied:
-                        folder_name = pretty(course["name"]) + f" ({number})"
-                        number += 1
-                record["id"] = client.ensure_folder(folder_name, semester["id"], expected_id=record.get("id"))
-                record["name"] = folder_name
-                if hasattr(client, "folder_url"):
+                # OneDrive e antivírus podem manter um arquivo local aberto
+                # brevemente. Repetir é seguro: IDs e nomes já são persistidos,
+                # e a cópia remota compara conteúdo antes de enviar novamente.
+                for attempt in range(4):
                     try:
-                        record["url"] = client.folder_url(record["id"])
-                    except DriveError:
-                        row["link_status"] = "pending"
-                atomic_json(settings_path, settings)
-                stage, manifest, info = prepare_group(root, rooms, record)
-                atomic_json(settings_path, settings)
-                if info["files"]:
-                    client.copy_and_check(stage, manifest, record["id"])
-                row.update(info, folder_id=record["id"], url=record.get("url"),
-                           status="attention_required" if info["issues"] else "ok")
+                        semester = settings.setdefault("semesters", {}).setdefault(course["semester"], {})
+                        semester["id"] = client.ensure_folder(pretty(course["semester"]), root_id, expected_id=semester.get("id"))
+                        record = settings.setdefault("groups", {}).setdefault(key, {})
+                        folder_name = record.get("name", pretty(course["name"]))
+                        if not record.get("id"):
+                            occupied = {r.get("name") for k, r in settings["groups"].items() if k != key and k.startswith(course["semester"] + ":")}
+                            number = 2
+                            while folder_name in occupied:
+                                folder_name = pretty(course["name"]) + f" ({number})"
+                                number += 1
+                        record["id"] = client.ensure_folder(folder_name, semester["id"], expected_id=record.get("id"))
+                        record["name"] = folder_name
+                        if hasattr(client, "folder_url"):
+                            try:
+                                record["url"] = client.folder_url(record["id"])
+                            except DriveError:
+                                row["link_status"] = "pending"
+                        atomic_json(settings_path, settings)
+                        stage, manifest, info = prepare_group(root, rooms, record)
+                        atomic_json(settings_path, settings)
+                        if info["files"]:
+                            client.copy_and_check(stage, manifest, record["id"])
+                        row.update(info, folder_id=record["id"], url=record.get("url"),
+                                   status="attention_required" if info["issues"] else "ok")
+                    except PermissionError:
+                        if attempt == 3:
+                            raise
+                        time.sleep(0.5 * 2**attempt)
+                    else:
+                        break
             except Exception as error:
                 row.update(status="attention_required", error_type=type(error).__name__,
-                           error_stage=getattr(error, "stage", "preparing"))
+                           error_stage=getattr(error, "stage", "local_access" if isinstance(error, PermissionError) else "preparing"))
             report["groups"].append(row)
             atomic_json(root / "private/last-drive.json", report)
         report["status"] = "ok" if all(r["status"] == "ok" for r in report["groups"]) else "attention_required"

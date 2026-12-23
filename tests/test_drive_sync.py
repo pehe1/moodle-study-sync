@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from moodle_study_sync.drive_sync import sync_drive, prepare_group, DriveError
 from moodle_study_sync.storage import atomic_json
@@ -181,6 +182,37 @@ class DriveSyncTest(unittest.TestCase):
         self.assertEqual(report['status'], 'attention_required')
         self.assertEqual(report['error_stage'], 'folder_missing')
         self.assertEqual(client.changes, 1)
+
+    def test_temporary_local_lock_is_retried_without_duplicate_files(self):
+        self.material('20', 'Aula', '20.txt', b'one')
+        client = FakeDrive()
+        attempts = 0
+
+        def sometimes_locked(*args):
+            nonlocal attempts
+            attempts += 1
+            if attempts < 3:
+                raise PermissionError('temporary local lock')
+            return prepare_group(*args)
+
+        with patch('moodle_study_sync.drive_sync.prepare_group', side_effect=sometimes_locked), \
+                patch('moodle_study_sync.drive_sync.time.sleep'):
+            report = sync_drive(self.root, [self.course], client=client)
+        self.assertEqual(report['status'], 'ok')
+        self.assertEqual(attempts, 3)
+        self.assertEqual(client.changes, 1)
+        self.assertEqual(len(client.files), 1)
+
+    def test_persistent_local_lock_stops_after_bounded_retries(self):
+        self.material('20', 'Aula', '20.txt', b'one')
+        client = FakeDrive()
+        with patch('moodle_study_sync.drive_sync.prepare_group', side_effect=PermissionError('locked')) as prepare, \
+                patch('moodle_study_sync.drive_sync.time.sleep'):
+            report = sync_drive(self.root, [self.course], client=client)
+        self.assertEqual(prepare.call_count, 4)
+        self.assertEqual(report['status'], 'attention_required')
+        self.assertEqual(report['groups'][0]['error_stage'], 'local_access')
+        self.assertEqual(client.files, {})
 
     def test_paused_courses_and_unlisted_staging_files_are_not_uploaded(self):
         self.material('20', 'Aula', '20.txt', b'one')
