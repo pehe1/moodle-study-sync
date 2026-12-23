@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 import webbrowser
 
 from .app_service import (app_state, refresh_catalog, read_json, add_course, toggle_group,
-                          connect_google, sync_busy)
+                          connect_google, connect_drive, sync_busy)
 from .run import execute
 from .storage import atomic_json, private_home
 
@@ -71,6 +71,7 @@ def main():
                 elif action == "add": message = add_course(root, payload)["message"]
                 elif action == "toggle": message = toggle_group(root, payload)["message"]
                 elif action == "google": message = connect_google(root)["message"]
+                elif action == "drive": message = connect_drive(root, payload)["message"]
                 elif action == "moodle":
                     process = subprocess.run([sys.executable, "-m", "moodle_study_sync.moodle_login"],
                         cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1000,
@@ -132,7 +133,8 @@ def main():
                 payload = json.loads(self.rfile.read(length))
                 if not isinstance(payload, dict): raise ValueError("Dados inválidos.")
                 action = {"/api/sync": "sync", "/api/refresh": "refresh", "/api/add": "add",
-                          "/api/toggle": "toggle", "/api/connect-google": "google", "/api/connect-moodle": "moodle"}.get(self.path)
+                          "/api/toggle": "toggle", "/api/connect-google": "google", "/api/connect-drive": "drive",
+                          "/api/connect-moodle": "moodle"}.get(self.path)
                 if self.path == "/api/open-library":
                     folder = root / "data" / "materials"
                     folder.mkdir(parents=True, exist_ok=True)

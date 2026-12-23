@@ -17,7 +17,7 @@ def public_files(root):
     root = Path(root).resolve()
     selected = [root / name for name in ROOT_FILES if (root / name).is_file()]
     for folder, suffixes in [('moodle_study_sync', {'.py', '.html', '.css', '.js'}),
-                             ('docs', {'.md'}), ('tools', {'.py', '.ps1'}),
+                             ('docs', {'.md', '.html', '.css'}), ('tools', {'.py', '.ps1'}),
                              ('third_party/licenses', {'.txt'})]:
         selected.extend(p for p in (root / folder).rglob('*') if p.is_file() and p.suffix in suffixes
                         and '__pycache__' not in p.parts and 'conflict' not in p.name.casefold())
@@ -28,6 +28,7 @@ def public_files(root):
             raise ValueError('Arquivo fora do projeto na seleção pública.')
         text = path.read_text(encoding='utf-8-sig')
         patterns = [r'ya29\.[A-Za-z0-9_-]{20,}',
+                    r'GOCSPX-[A-Za-z0-9_-]{20,}',
                     r'"(?:access_token|refresh_token|SAPISID|__Secure-1PSID)"\s*:\s*"[^"\s]{12,}"',
                     r'(?:wstoken|token)=[a-f0-9]{32}\b',
                     r'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----']

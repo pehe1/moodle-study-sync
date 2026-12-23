@@ -19,3 +19,5 @@ dialog{background:#1c2231;border:1px solid #444963;box-shadow:0 25px 100px #0008
 .toast{background:#d7c5ff;color:#231a36;box-shadow:0 8px 40px #0005}.toast.error{background:#f2b4ae;color:#3c1718}.empty p,.connection-card p{color:#adb8cd}.moodle{background:#483626;color:#f1c387}.google{background:#29364d;color:#b6ccf4}.saved-status{color:#a4dfbb}
 .material-note{font-size:11px;color:#bdc6d8;margin:-9px 0 16px}.issue-list{margin:0 0 15px;padding:10px;border:1px solid #62483b;border-radius:8px;background:#342721;color:#ffd1b7;font-size:11px}.issue-list p{margin:8px 0 0}.issue-list summary{cursor:pointer;font-weight:600}
 @media(max-width:720px){.badge{font-size:9px}.card-meta{font-size:11px}.notebook-link{font-size:11px}.routine-note p{font-size:11px}}
+
+.card-bottom{gap:10px;flex-wrap:wrap;padding-top:12px;padding-bottom:12px}.connection-card .button+.button{margin-top:10px}

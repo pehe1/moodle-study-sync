@@ -8,6 +8,52 @@ from moodle_study_sync.run import execute
 
 
 class RunTest(unittest.TestCase):
+    def test_drive_failure_does_not_stop_notebook_and_requires_attention(self):
+        scratch = Path(__file__).parent / '.tmp'
+        scratch.mkdir(exist_ok=True)
+        courses = [{'course_id': '1', 'notebook_id': 'destination', 'name': 'Matéria'}]
+        with tempfile.TemporaryDirectory(dir=scratch) as temporary, \
+                patch('moodle_study_sync.run.load_settings', return_value=({}, courses)), \
+                patch('moodle_study_sync.run.set_allowed_courses'), patch('moodle_study_sync.run.collect'), \
+                patch('moodle_study_sync.run.import_materials'), \
+                patch('moodle_study_sync.run.sync_drive', return_value={'status': 'attention_required'}), \
+                patch('moodle_study_sync.run.send_all', new_callable=AsyncMock,
+                      return_value=[dict(courses[0], status='ok', summary={'current': 1})]) as send:
+            report, code = execute(temporary)
+            self.assertEqual(code, 3)
+            self.assertEqual(report['drive']['status'], 'attention_required')
+            send.assert_awaited_once()
+
+    def test_notebook_failure_preserves_completed_drive_report(self):
+        scratch = Path(__file__).parent / '.tmp'
+        scratch.mkdir(exist_ok=True)
+        courses = [{'course_id': '1', 'notebook_id': 'destination', 'name': 'Matéria'}]
+        with tempfile.TemporaryDirectory(dir=scratch) as temporary, \
+                patch('moodle_study_sync.run.load_settings', return_value=({}, courses)), \
+                patch('moodle_study_sync.run.set_allowed_courses'), patch('moodle_study_sync.run.collect'), \
+                patch('moodle_study_sync.run.import_materials'), \
+                patch('moodle_study_sync.run.sync_drive', return_value={'status': 'ok', 'files_verified': 2}), \
+                patch('moodle_study_sync.run.send_all', new_callable=AsyncMock, side_effect=PermissionError('expired')):
+            report, code = execute(temporary)
+            self.assertEqual(code, 3)
+            self.assertEqual(report['drive']['status'], 'ok')
+            self.assertEqual(report['courses'][0]['error_type'], 'PermissionError')
+
+    def test_drive_only_does_not_collect_moodle_or_send_to_notebook(self):
+        scratch = Path(__file__).parent / '.tmp'
+        scratch.mkdir(exist_ok=True)
+        courses = [{'course_id': '1', 'notebook_id': 'destination', 'name': 'Matéria'}]
+        with tempfile.TemporaryDirectory(dir=scratch) as temporary, \
+                patch('moodle_study_sync.run.load_settings', return_value=({}, courses)), \
+                patch('moodle_study_sync.run.collect') as collect, \
+                patch('moodle_study_sync.run.sync_drive', return_value={'status': 'ok', 'files_verified': 2}), \
+                patch('moodle_study_sync.run.send_all', new_callable=AsyncMock) as send:
+            report, code = execute(temporary, drive_only=True)
+            self.assertEqual(code, 0)
+            self.assertEqual(report['drive']['files_verified'], 2)
+            collect.assert_not_called()
+            send.assert_not_awaited()
+
     def test_import_timeout_keeps_other_courses_and_does_not_send_stale_inventory(self):
         scratch = Path(__file__).parent / '.tmp'
         scratch.mkdir(exist_ok=True)

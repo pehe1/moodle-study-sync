@@ -15,6 +15,7 @@ from .moodle import discover_courses, read_config
 from .run import google_client, execute
 from .settings import load_app_settings, new_manifest, save_app_settings
 from .storage import atomic_json, private_home, sync_lock
+from .drive_sync import read_settings as drive_settings
 
 
 def read_json(path, default=None):
@@ -58,10 +59,25 @@ def app_state(root):
             if last.get("status") != "ok": group["issues"] += 1
             group["status"] = "attention_required" if group["issues"] else "ok"
     runtime = read_json(root / "private" / "runtime.local.json", {})
+    drive = drive_settings(root)
+    drive_report = read_json(root / "private/last-drive.json", {})
+    drive_groups = {g["key"]: g for g in drive_report.get("groups", [])}
+    for key, group in groups.items():
+        saved = drive.get("groups", {}).get(key, {})
+        group["drive_url"] = saved.get("url")
+        fallback = "attention_required" if drive_report.get("error_type") else "pending"
+        group["drive_status"] = drive_groups.get(key, {}).get("status", fallback) if drive.get("enabled") else "disabled"
+        if group["drive_status"] == "attention_required":
+            group["issues"] += 1
+            group["status"] = "attention_required"
+            group["details"].append({"title": "A pasta do Google Drive precisa de atenção.", "action": "drive_retry"})
     return {"groups": list(groups.values()), "schedule": runtime.get("daily_at", "23:00"),
             "busy": sync_busy(root), "progress": read_json(root / "private" / "progress.json", {}),
             "last_sync": read_json(root / "private" / "last-sync.json", {}),
+            "drive": {"enabled": drive.get("enabled", False), "url": drive.get("url"), "status": drive_report.get("status", "pending"),
+                      "client_configured": (private_home() / "drive/oauth-client.json").is_file()},
             "connections": {"moodle": (private_home() / "moodle-dl" / "config.json").is_file(),
+                            "drive": (private_home() / "drive/rclone.conf").is_file() and drive.get("enabled", False),
                             "google": (private_home() / "google" / "profiles" / "study-sync" / "storage_state.json").is_file()}}
 
 
@@ -167,3 +183,20 @@ def connect_google(root):
     if result.returncode: raise PermissionError("A entrada Google não foi concluída.")
     refresh_catalog(root)
     return {"message": "Google conectado."}
+
+
+def connect_drive(root, payload=None):
+    from .drive_login import save_client, prepare_config
+    if payload and payload.get("oauth_client"):
+        save_client(payload["oauth_client"], root)
+    # Validação local antes de abrir o navegador; a chave não vai aos relatórios.
+    prepare_config(root)
+    result = subprocess.run([sys.executable, "-m", "moodle_study_sync.drive_login"],
+        cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        timeout=1250, creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0)
+    if result.returncode:
+        raise PermissionError("A conexão com o Drive não foi concluída.")
+    report, code = execute(root, drive_only=True)
+    if code:
+        raise ValueError("Drive conectado; a primeira cópia precisa de atenção. Use Atualizar agora.")
+    return {"message": "Drive conectado e pastas atualizadas."}

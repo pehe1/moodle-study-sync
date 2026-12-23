@@ -25,6 +25,12 @@ def write_status(path, report):
     for course in courses:
         notebooks[course["notebook_id"]] = course
     course_links = "".join('<p><a href="https://notebook.google.com/notebook/' + escape(identifier, quote=True) + '">' + escape(course.get("name", "Matéria")) + '</a></p>' for identifier, course in notebooks.items())
+    drive = report.get("drive", {})
+    drive_section = ""
+    if drive.get("status") == "ok":
+        drive_section = f"<div class='card'><b>Google Drive atualizado</b><p>{drive.get('files_verified', 0)} arquivos conferidos, incluindo {drive.get('laboratory_files', 0)} arquivos de laboratório.</p></div>"
+    elif drive.get("status") == "attention_required":
+        drive_section = "<div class='card'><b>O Google Drive precisa de atenção.</b><p>Confira a conexão e o espaço disponível. O progresso anterior foi preservado.</p></div>"
     attention = ("<p>O progresso foi preservado. Se o acesso venceu, abra <b>Conectar-Google.cmd</b> na pasta do projeto. "
                  "O relatório técnico está em <b>last-sync.json</b>.</p>") if status == "attention_required" else ""
     schedule = ("Rotina diária às " + escape(report["scheduled_daily_at"]) +
@@ -34,6 +40,6 @@ def write_status(path, report):
 <h1>{heading}</h1><small>Última execução: {date}</small>
 <div class="card"><b>{escape(report.get('course_title', 'Sua biblioteca de estudo'))}</b><p>{report.get('remote_source_count', '—')} fontes no Google · {summary.get('uploaded', 0)} novos envios nesta execução</p>
 {course_links if notebooks else '<a href="https://notebook.google.com/notebook/' + escape(report.get('notebook_id', ''), quote=True) + '">Abrir notebook da matéria</a>'}{attention}</div>
-<p>{schedule}</p>
+{drive_section}<p>{schedule}</p>
 <div class="card"><table><tr><th>Material</th><th>Situação</th></tr>{rows}</table></div></html>"""
     path.write_text(document, encoding="utf-8")

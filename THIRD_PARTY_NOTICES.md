@@ -9,6 +9,7 @@ Meus Estudos / Moodle Study Sync é uma camada de organização e automação qu
 | [pypdf](https://github.com/py-pdf/pypdf) | 6.10.0 | BSD-3-Clause | Identificação e preparação de PDFs |
 | [Pillow](https://github.com/python-pillow/Pillow) | 13.0.0 | MIT-CMU | Redução de imagens em PDFs grandes |
 | [filelock](https://github.com/tox-dev/py-filelock) | 4.2.4 | MIT | Exclusão mútua entre painel e rotina |
+| [rclone](https://github.com/rclone/rclone) | 1.76.1 | MIT | Cópia e conferência dos arquivos no Drive; executável instalado separadamente |
 
 As cópias dos textos de licença dessas versões estão em [third_party/licenses](third_party/licenses). Elas conservam os avisos dos respectivos autores. Os pacotes são instalados separadamente pelos gerenciadores oficiais; o repositório não inclui suas implementações nem o ambiente virtual. Dependências transitivas conservam suas próprias licenças e avisos, incluídos em suas distribuições.
 

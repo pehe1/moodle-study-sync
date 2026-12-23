@@ -11,6 +11,15 @@ spec.loader.exec_module(release)
 
 
 class PublicReleaseTest(unittest.TestCase):
+    def test_google_client_secret_in_public_source_blocks_release(self):
+        scratch = PROJECT / 'tests/.tmp'
+        scratch.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=scratch) as temporary:
+            root = Path(temporary)
+            (root / 'README.md').write_text('GOCSPX-' + 'synthetic' * 4, encoding='utf-8')
+            with self.assertRaises(ValueError):
+                release.public_files(root)
+
     def test_private_data_and_conflict_copies_cannot_enter_archive(self):
         scratch = PROJECT / 'tests/.tmp'
         scratch.mkdir(exist_ok=True)

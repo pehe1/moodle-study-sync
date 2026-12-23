@@ -10,6 +10,8 @@ Abra **Meus Estudos** pelo atalho da área de trabalho ou por `Meus-Estudos.cmd`
 
 A configuração atual reúne seis matérias em dez salas do Moodle. Os materiais são organizados localmente; formatos de laboratório sem suporte ficam na pasta e são identificados no painel. PDFs digitalizados podem usar texto reconhecido localmente. PDFs grandes podem usar uma cópia com imagens reduzidas, preservando o original. Plantas de uma página recusadas como PDF podem ser enviadas como imagem, preservando o original e o recibo da conversão.
 
+O [conector opcional do Google Drive](docs/DRIVE.md) acrescenta pastas por semestre e matéria à mesma rotina diária. Envia os arquivos originais, incluindo laboratórios, reúne teoria e prática e confere os arquivos após a cópia. As pastas podem ser compartilhadas no Drive; arquivos extras e cópias anteriores não são excluídos automaticamente.
+
 ## Fluxo de uso
 
 1. Entrar no Moodle da instituição pelo fluxo autorizado.

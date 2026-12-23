@@ -19,6 +19,7 @@ from .moodle import set_allowed_courses
 from .report import write_status
 from .settings import load_app_settings
 from .storage import atomic_json, private_home, sync_lock
+from .drive_sync import sync_drive
 
 ALLOWED_RESULTS = {"current", "uploaded", "reconciled", "existing_preserved",
                    "associated_identical_content", "removed_from_moodle_preserved", "local_only", "uploaded_ocr", "uploaded_image"}
@@ -134,7 +135,7 @@ async def send_all(root, settings, courses, max_uploads):
     return reports
 
 
-def execute(root, *, config=None, max_uploads=300, collect_only=False, google_only=False):
+def execute(root, *, config=None, max_uploads=300, collect_only=False, google_only=False, drive_only=False):
     root = Path(root).resolve()
     report = {"started_at_utc": timestamp(), "status": "running", "courses": []}
     output = root / "private" / "last-sync.json"
@@ -149,7 +150,7 @@ def execute(root, *, config=None, max_uploads=300, collect_only=False, google_on
             else:
                 ready_courses = courses
                 failed_imports = []
-                if not google_only:
+                if not google_only and not drive_only:
                     update_progress(root, phase="collecting", message="Procurando novidades no Moodle", total_courses=len(courses))
                     state = private_home() / "moodle-dl"
                     set_allowed_courses([course["course_id"] for course in courses])
@@ -171,7 +172,15 @@ def execute(root, *, config=None, max_uploads=300, collect_only=False, google_on
                 if collect_only:
                     report.update(status="attention_required" if failed_imports else "collection_ok", summary={})
                 else:
-                    sent = asyncio.run(send_all(root, settings, ready_courses, max_uploads)) if ready_courses else []
+                    if not google_only:
+                        report["drive"] = sync_drive(root, ready_courses,
+                            progress=lambda **values: update_progress(root, **values))
+                    try:
+                        sent = asyncio.run(send_all(root, settings, ready_courses, max_uploads)) if ready_courses and not drive_only else []
+                    except Exception as error:
+                        sent = [course_failure(c, settings, error, "sending") for c in ready_courses]
+                        for row in sent:
+                            atomic_json(root / "private" / f"last-course-{row['course_id']}.json", row)
                     reports = failed_imports + sent
                     counts = Counter()
                     notebooks = {}
@@ -179,9 +188,11 @@ def execute(root, *, config=None, max_uploads=300, collect_only=False, google_on
                         counts.update(row.get("summary", {}))
                         if "remote_source_count" in row:
                             notebooks[row["notebook_id"]] = row["remote_source_count"]
+                    drive_status = report.get("drive", {}).get("status", "disabled")
+                    drive_ok = drive_status == "ok" or (drive_status == "disabled" and not drive_only)
                     report.update(courses=reports, summary=dict(counts), notebook_source_counts=notebooks,
                                   remote_source_count=sum(notebooks.values()),
-                                  status="ok" if all(row["status"] == "ok" for row in reports) else "attention_required")
+                                  status="ok" if drive_ok and all(row["status"] == "ok" for row in reports) else "attention_required")
             report["finished_at_utc"] = timestamp()
             atomic_json(output, report)
             write_status(output.with_name("status.html"), report)
@@ -204,13 +215,17 @@ def main():
     stages = parser.add_mutually_exclusive_group()
     stages.add_argument("--collect-only", action="store_true")
     stages.add_argument("--google-only", action="store_true")
+    stages.add_argument("--drive-only", action="store_true")
     args = parser.parse_args()
     if not 0 <= args.max_uploads <= 300:
         parser.error("O lote deve ter de zero a 300 envios por sala.")
     report, code = execute(Path(__file__).resolve().parents[1], config=args.config,
-                           max_uploads=args.max_uploads, collect_only=args.collect_only, google_only=args.google_only)
+                           max_uploads=args.max_uploads, collect_only=args.collect_only, google_only=args.google_only,
+                           drive_only=args.drive_only)
     print(json.dumps({"status": report["status"], "summary": report.get("summary", {}),
-                      "remote_source_count": report.get("remote_source_count")}, ensure_ascii=True))
+                      "remote_source_count": report.get("remote_source_count"),
+                      "drive_status": report.get("drive", {}).get("status"),
+                      "drive_files": report.get("drive", {}).get("files_verified")}, ensure_ascii=True))
     return code
 
 
