@@ -1,6 +1,7 @@
 """Espelho de materiais no Drive usando rclone, sem excluir arquivos remotos."""
 
 from collections import defaultdict
+import configparser
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -10,6 +11,9 @@ import re
 import shutil
 import subprocess
 import unicodedata
+from urllib.parse import urlsplit
+
+import requests
 
 from .planner import ALLOWED_EXTENSIONS, _filesystem_path
 from .storage import atomic_json, private_home
@@ -95,6 +99,29 @@ class Rclone:
     def folders(self, parent=None):
         return json.loads(self.run(["lsjson", REMOTE, "--dirs-only", "--max-depth", "1"], folder_id=parent))
 
+    def folder_url(self, folder_id):
+        """Lê o link oficial usando a autorização já renovada pelo rclone."""
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", folder_id):
+            raise DriveError("folder_identity")
+        config = configparser.RawConfigParser()
+        config.read(self.config, encoding="utf-8")
+        try:
+            token = json.loads(config.get("study-drive", "token"))["access_token"]
+            response = requests.get("https://www.googleapis.com/drive/v3/files/" + folder_id,
+                params={"fields": "id,mimeType,webViewLink"},
+                headers={"Authorization": "Bearer " + token}, timeout=30)
+            response.raise_for_status()
+            data = response.json()
+            url = data["webViewLink"]
+            parsed = urlsplit(url)
+            if (data["id"] != folder_id or data["mimeType"] != "application/vnd.google-apps.folder"
+                    or parsed.scheme != "https" or parsed.hostname != "drive.google.com"
+                    or not parsed.path.endswith("/folders/" + folder_id)):
+                raise ValueError("Link da pasta inválido.")
+            return url
+        except (configparser.Error, KeyError, ValueError, requests.RequestException):
+            raise DriveError("folder_metadata") from None
+
     def ensure_folder(self, name, parent=None, *, expected_id=None):
         children = self.folders(parent)
         if expected_id:
@@ -127,6 +154,7 @@ def prepare_group(root, courses, record):
     stage = root / "private/drive-staging" / hashlib.sha256(key.encode()).hexdigest()[:16]
     stage.mkdir(parents=True, exist_ok=True)
     entries = record.setdefault("entries", {})
+    extensions = record.setdefault("extensions", {})
     used = {value.casefold() for value in entries.values()}
     planned, issues = {}, []
     identifiers = set()
@@ -157,16 +185,26 @@ def prepare_group(root, courses, record):
                 raise DriveError("duplicate_resource")
             identifiers.add(identifier)
             relative = entries.get(identifier)
-            if not relative or Path(relative).suffix.lower() != source.suffix.lower():
+            # Python 3.14 considera o ponto final isolado uma extensão. O
+            # rclone no Windows codifica esse ponto de outro modo; o nome de
+            # envio deve terminar em um caractere normal, sem alterar bytes.
+            extension = source.suffix if source.suffix != "." else ""
+            previous_extension = extensions.get(identifier)
+            changed_extension = (previous_extension is not None
+                and previous_extension.casefold() != extension.casefold())
+            mismatched_extension = (previous_extension is None and extension
+                and relative and Path(relative).suffix.casefold() != extension.casefold())
+            if not relative or relative.endswith((".", " ")) or changed_extension or mismatched_extension:
                 folder = Path(component(course.get("room", "Teoria"))) / component(item.get("section") or "Geral", 75)
                 base = component(item["title"], 105)
-                relative = (folder / (base + source.suffix)).as_posix()
+                relative = (folder / (base + extension)).as_posix()
                 number = 2
                 while relative.casefold() in used:
-                    relative = (folder / (base + f" ({number})" + source.suffix)).as_posix()
+                    relative = (folder / (base + f" ({number})" + extension)).as_posix()
                     number += 1
                 entries[identifier] = relative
                 used.add(relative.casefold())
+            extensions[identifier] = extension
             target = (stage / relative).resolve()
             if not target.is_relative_to(stage) or "\n" in relative or "\r" in relative:
                 raise DriveError("staging_path")
@@ -197,6 +235,11 @@ def sync_drive(root, courses, *, progress=None, client=None):
         client = client or Rclone()
         root_id = client.ensure_folder("Meus Estudos", expected_id=settings.get("root_folder_id"))
         settings["root_folder_id"] = root_id
+        if hasattr(client, "folder_url"):
+            try:
+                settings["url"] = client.folder_url(root_id)
+            except DriveError:
+                report["link_status"] = "pending"
         atomic_json(settings_path, settings)
         grouped = defaultdict(list)
         for course in courses:
@@ -223,6 +266,11 @@ def sync_drive(root, courses, *, progress=None, client=None):
                         number += 1
                 record["id"] = client.ensure_folder(folder_name, semester["id"], expected_id=record.get("id"))
                 record["name"] = folder_name
+                if hasattr(client, "folder_url"):
+                    try:
+                        record["url"] = client.folder_url(record["id"])
+                    except DriveError:
+                        row["link_status"] = "pending"
                 atomic_json(settings_path, settings)
                 stage, manifest, info = prepare_group(root, rooms, record)
                 atomic_json(settings_path, settings)

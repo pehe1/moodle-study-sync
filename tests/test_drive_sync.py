@@ -6,6 +6,7 @@ import unittest
 
 from moodle_study_sync.drive_sync import sync_drive, prepare_group, DriveError
 from moodle_study_sync.storage import atomic_json
+from moodle_study_sync.planner import _filesystem_path
 
 
 class FakeDrive:
@@ -72,6 +73,24 @@ class DriveSyncTest(unittest.TestCase):
         self.assertIn((None, 'Meus Estudos'), client.directories)
         self.assertTrue(any(name == 'Redes de Computadores' for _, name in client.directories))
 
+    def test_trailing_dot_in_original_filename_is_not_used_in_drive_payload_name(self):
+        original = self.root / 'data/materials/project.'
+        original.parent.mkdir(parents=True, exist_ok=True)
+        _filesystem_path(original).write_bytes(b'lab project')
+        # A normal Windows cleanup cannot remove a literal trailing-dot name.
+        self.addCleanup(_filesystem_path(original).unlink, missing_ok=True)
+        self.inventory['resources'].append({'resource_id': '20', 'title': 'Projeto.',
+            'local_path': original.relative_to(self.root).as_posix(),
+            'sha256': hashlib.sha256(b'lab project').hexdigest()})
+        atomic_json(self.root / self.course['inventory'], self.inventory)
+        record = {'entries': {json.dumps(['10', '20', '']): 'Teoria/Geral/Projeto.'}}
+        stage, manifest, info = prepare_group(self.root, [self.course], record)
+        relative = manifest.read_text(encoding='utf-8').strip()
+        self.assertFalse(relative.endswith('.'))
+        self.assertEqual((stage / relative).read_bytes(), b'lab project')
+        self.assertEqual(info['files'], 1)
+        self.assertEqual(_filesystem_path(original).read_bytes(), b'lab project')
+
     def test_updated_file_uses_same_path_and_preserves_extras_and_removed_materials(self):
         self.material('20', 'Aula', '20.pdf', b'first')
         client = FakeDrive()
@@ -87,6 +106,31 @@ class DriveSyncTest(unittest.TestCase):
         sync_drive(self.root, [self.course], client=client)
         self.assertEqual(client.files[key], b'updated')
         self.assertIn(b'colleague notes', client.files.values())
+
+    def test_extensionless_files_with_dots_in_titles_keep_their_names(self):
+        self.material('20', 'Projeto 1.2', 'project', b'lab project')
+        client = FakeDrive()
+        first = sync_drive(self.root, [self.course], client=client)
+        before = dict(client.files)
+        second = sync_drive(self.root, [self.course], client=client)
+        self.assertEqual(first['status'], 'ok')
+        self.assertEqual(second['status'], 'ok')
+        self.assertEqual(client.files, before)
+        self.assertEqual(client.changes, 1)
+
+    def test_changed_extensions_are_recorded_without_deleting_old_remote_files(self):
+        self.material('20', 'Projeto 1.2', 'project', b'lab project')
+        client = FakeDrive()
+        sync_drive(self.root, [self.course], client=client)
+        original = next(iter(client.files))
+        self.inventory['resources'] = []
+        self.material('20', 'Projeto 1.2', 'project.txt', b'new project')
+        sync_drive(self.root, [self.course], client=client)
+        sync_drive(self.root, [self.course], client=client)
+        self.assertEqual(client.files[original], b'lab project')
+        self.assertEqual(len(client.files), 2)
+        self.assertEqual(client.changes, 2)
+        self.assertTrue(any(path.endswith('.txt') for _, path in client.files))
 
     def test_changed_or_outside_files_never_reach_drive(self):
         self.material('20', 'Aula', '20.pdf', b'first')

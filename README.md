@@ -2,7 +2,9 @@
 
 Aplicativo experimental para organizar materiais do Moodle por matéria e semestre e manter um notebook correspondente no **Google Gemini Notebook (antigo NotebookLM)**. Integra [Moodle-DL](https://github.com/C0D3D3V/Moodle-DL) e [notebooklm-py](https://github.com/teng-lin/notebooklm-py), com créditos e licenças em [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-**Piloto local: seis matérias e dez salas. O app tem tema escuro, recibos de envio e rotina diária às 23h. Recursos com vários arquivos são identificados separadamente, incluindo exercícios e gabarito. Formatos de laboratório sem suporte permanecem na biblioteca local. A instalação inicial em outro computador ainda requer preparação técnica.**
+**Piloto local: seis matérias e dez salas. O app tem tema escuro, recibos de envio e rotina diária às 23h. Recursos com vários arquivos são identificados separadamente, incluindo exercícios e gabarito. Arquivos de laboratório também vão para o Drive quando o conector está habilitado. A instalação inicial em outro computador ainda requer preparação técnica.**
+
+Apresentação e política de privacidade: [Meus Estudos](https://pehe1.github.io/moodle-study-sync/).
 
 ## App local
 
@@ -26,11 +28,10 @@ flowchart LR
     A[Moodle da instituição] --> B[Coleta e organização local]
     B --> C[Detecção de novidades]
     C --> D[Notebook por matéria]
-    C -. alternativa .-> E[Google Drive por matéria]
-    E -. inclusão de fontes .-> D
+    C --> E[Google Drive por matéria, quando habilitado]
 ```
 
-O envio pelo Drive é uma alternativa de integração. Criar uma pasta ou colocar arquivos nela não significa que todas as fontes foram adicionadas ao notebook.
+Drive e Notebook recebem os materiais diretamente da biblioteca local. O Drive conserva os originais, incluindo formatos de laboratório; o Notebook recebe os formatos compatíveis e as conversões necessárias. A rotina confere os dois destinos separadamente.
 
 ## Por onde começar
 
